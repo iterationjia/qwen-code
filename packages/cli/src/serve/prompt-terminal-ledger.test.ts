@@ -862,22 +862,27 @@ describe('reconcileDanglingPromptTerminals', () => {
     const fixture = makeFixture();
     // After p1's admission the transcript gains only a system record
     // (custom_title here) that stays outside the api history; the raw tail
-    // postdates the admission but the projection the verdict runs on holds
-    // no evidence of p1's turn.
+    // postdates the admission while the earlier visible records predate it, so
+    // only the projection exclusion (not the generic temporal comparison)
+    // keeps p1 fail-closed.
+    const t = RECORD_BASE_MS + 100_000;
     writeLedger(fixture, [
       {
         v: 1,
         promptId: 'p1',
         state: 'in_flight',
-        at: RECORD_BASE_MS + 3_600_000,
+        at: t + 2000,
       },
     ]);
     writeTranscript(fixture, [
-      record(fixture, 'u1', null, 'earlier question'),
-      record(fixture, 'a1', 'u1', 'earlier answer'),
-      systemRecord(fixture, 's1', 'a1', 'custom_title', {
-        customTitle: 'Later title',
-      }),
+      recordAt(fixture, 'u1', null, 'earlier question', t),
+      recordAt(fixture, 'a1', 'u1', 'earlier answer', t + 1000),
+      {
+        ...systemRecord(fixture, 's1', 'a1', 'custom_title', {
+          customTitle: 'Later title',
+        }),
+        timestamp: new Date(t + 3000).toISOString(),
+      },
     ]);
 
     await reconcileDanglingPromptTerminals(
@@ -886,6 +891,124 @@ describe('reconcileDanglingPromptTerminals', () => {
     );
 
     expect(readPromptLedgerRecords(fixture.ledgerPath)).toHaveLength(1);
+  });
+
+  it('reconciles normally when a compression checkpoint predates the admission', async () => {
+    const fixture = makeFixture();
+    const t = RECORD_BASE_MS + 110_000;
+    writeLedger(fixture, [
+      {
+        v: 1,
+        promptId: 'p1',
+        state: 'in_flight',
+        at: t + 2000,
+      },
+    ]);
+    writeTranscript(fixture, [
+      {
+        ...systemRecord(fixture, 'c1', 'u0', 'chat_compression', {
+          info: {
+            originalTokenCount: 100,
+            newTokenCount: 50,
+            compressionStatus: 1,
+          },
+          compressedHistory: [{ role: 'user', parts: [{ text: 'summary' }] }],
+        } as ChatRecord['systemPayload']),
+        timestamp: new Date(t + 1000).toISOString(),
+      },
+      recordAt(fixture, 'u2', 'c1', 'p1 question', t + 3000),
+      recordAt(fixture, 'a2', 'u2', 'p1 answer', t + 4000),
+    ]);
+
+    await reconcileDanglingPromptTerminals(
+      fixture.sessionService,
+      fixture.sessionId,
+    );
+
+    const records = readPromptLedgerRecords(fixture.ledgerPath);
+    expect(records).toHaveLength(2);
+    expect(records[1]).toMatchObject({
+      promptId: 'p1',
+      terminal: 'completed',
+      stopReason: 'reconstructed_from_transcript',
+    });
+  });
+
+  it('stays fail-closed when only post-admission realtime_message records follow', async () => {
+    const fixture = makeFixture();
+    const t = RECORD_BASE_MS + 120_000;
+    writeLedger(fixture, [
+      {
+        v: 1,
+        promptId: 'p1',
+        state: 'in_flight',
+        at: t + 2000,
+      },
+    ]);
+    writeTranscript(fixture, [
+      recordAt(fixture, 'u1', null, 'earlier question', t),
+      recordAt(fixture, 'a1', 'u1', 'earlier answer', t + 1000),
+      {
+        ...recordAt(fixture, 'a2', 'a1', 'live voice transcript', t + 3000),
+        subtype: 'realtime_message',
+      },
+    ]);
+
+    await reconcileDanglingPromptTerminals(
+      fixture.sessionService,
+      fixture.sessionId,
+    );
+
+    expect(readPromptLedgerRecords(fixture.ledgerPath)).toHaveLength(1);
+  });
+
+  it('stays fail-closed when the transcript holds only non-projected system records', async () => {
+    const fixture = makeFixture();
+    const t = RECORD_BASE_MS + 130_000;
+    writeLedger(fixture, [
+      {
+        v: 1,
+        promptId: 'p1',
+        state: 'in_flight',
+        at: t,
+      },
+    ]);
+    writeTranscript(fixture, [
+      {
+        ...systemRecord(fixture, 's1', 'root', 'custom_title', {
+          customTitle: 'Only non-projected evidence',
+        }),
+        timestamp: new Date(t + 1000).toISOString(),
+      },
+    ]);
+
+    await reconcileDanglingPromptTerminals(
+      fixture.sessionService,
+      fixture.sessionId,
+    );
+
+    expect(readPromptLedgerRecords(fixture.ledgerPath)).toHaveLength(1);
+  });
+
+  it('stays fail-closed when another prompt settled as cancelled after the visible tail', async () => {
+    const fixture = makeFixture();
+    const t = RECORD_BASE_MS + 140_000;
+    writeLedger(fixture, [
+      { v: 1, promptId: 'A', state: 'in_flight', at: t },
+      { v: 1, promptId: 'B', state: 'in_flight', at: t + 1000 },
+      { v: 1, promptId: 'B', terminal: 'cancelled', at: t + 5000 },
+    ]);
+    writeTranscript(fixture, [
+      recordAt(fixture, 'u1', null, 'A question', t + 2000),
+      recordAt(fixture, 'a1', 'u1', 'A answer', t + 3000),
+    ]);
+
+    await reconcileDanglingPromptTerminals(
+      fixture.sessionService,
+      fixture.sessionId,
+    );
+
+    expect(readPromptLedgerRecords(fixture.ledgerPath)).toHaveLength(3);
   });
 
   it('attributes the tail to the running prompt behind a cancelled queued one', async () => {
@@ -1357,6 +1480,15 @@ describe('readRecentPromptTerminals + withPromptTerminals', () => {
     );
     expect(terminals).toHaveLength(10);
     expect(terminals!.map((t) => t.promptId)).not.toContain('sentinel');
+  });
+
+  it('degrades to undefined when reading the prompt ledger throws', () => {
+    const throwingService = {
+      getPromptLedgerPath: () => {
+        throw new Error('storage unavailable');
+      },
+    } as unknown as SessionService;
+    expect(readRecentPromptTerminals(throwingService, 's1')).toBeUndefined();
   });
 
   it('leaves the response untouched without terminals', () => {

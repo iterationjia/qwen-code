@@ -16,6 +16,7 @@ import {
   type ResumedSessionData,
   type SlashCommandRecordPayload,
 } from '@qwen-code/qwen-code-core';
+import { isApiHistoryCompressionCandidate } from '@qwen-code/qwen-code-core/services/session-api-history.js';
 import {
   appendPromptLedgerRecord,
   danglingInFlightPromptIds,
@@ -228,7 +229,7 @@ export async function reconcileDanglingPromptTerminals(
     const record = messages[idx];
     const writeMs = Date.parse(record.timestamp);
     if (record.type === 'system') {
-      if (isCompressionResetRecord(record)) {
+      if (isApiHistoryCompressionCandidate(record)) {
         if (isAfterAdmission(idx, writeMs)) compressedAfterAdmission = true;
       } else if (
         !localCommandCompleted &&
@@ -419,23 +420,6 @@ export async function reconcileDanglingPromptTerminals(
   } catch {
     // Best-effort: the dangling prompt stays unknown.
   }
-}
-
-/**
- * Whether a system record resets the api history projection: a
- * `chat_compression` record carrying a `compressedHistory` payload (the
- * accumulator swaps the whole history for it). Kept inline instead of
- * importing `isApiHistoryCompressionCandidate` so this module stays inside
- * the cli package; the predicate mirrors that helper.
- */
-function isCompressionResetRecord(record: ChatRecord): boolean {
-  if (record.type !== 'system' || record.subtype !== 'chat_compression') {
-    return false;
-  }
-  return Boolean(
-    (record.systemPayload as { compressedHistory?: unknown } | undefined)
-      ?.compressedHistory,
-  );
 }
 
 /**
