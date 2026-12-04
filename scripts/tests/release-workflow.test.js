@@ -523,6 +523,67 @@ describe('release workflow', () => {
     }
   });
 
+  it('pins fail-closed YAML execution properties on pre-checkout wipe and disk-floor gates (#10176)', () => {
+    const isPoolRouted = (job) =>
+      /ecs-qwen-(?:hk4-host|release-host)/.test(String(job['runs-on'] ?? ''));
+    const protectedEnvKeys = [
+      'BASH_ENV',
+      'ENV',
+      'PATH',
+      'GITHUB_WORKSPACE',
+      'RUNNER_WORKSPACE',
+      'RUNNER_TEMP',
+    ];
+
+    expect(releaseYaml['continue-on-error']).toBeUndefined();
+    expect(releaseYaml.defaults?.run?.['working-directory']).toBeUndefined();
+    expect(releaseYaml.defaults?.run?.shell ?? 'bash').toBe('bash');
+    for (const key of protectedEnvKeys) {
+      expect(releaseYaml.env?.[key], `workflow.env.${key}`).toBeUndefined();
+    }
+
+    let swept = 0;
+    for (const [id, job] of Object.entries(releaseYaml.jobs)) {
+      if (!isPoolRouted(job)) continue;
+      swept += 1;
+      expect(job['continue-on-error'], id).toBeUndefined();
+      expect(job.defaults?.run?.['working-directory'], id).toBeUndefined();
+      expect(job.defaults?.run?.shell ?? 'bash', id).toBe('bash');
+      for (const key of protectedEnvKeys) {
+        expect(job.env?.[key], `${id}.env.${key}`).toBeUndefined();
+      }
+
+      const steps = job.steps ?? [];
+      const restore = steps.find(
+        (step) => step.name === 'Restore workspace ownership',
+      );
+      expect(restore, id).toBeDefined();
+      expect(restore['continue-on-error'], `${id}:restore`).toBeUndefined();
+      expect(restore.shell, `${id}:restore`).toBe('bash');
+
+      const gate = steps.find(
+        (step) => step.name === 'Disk floor gate (self-hosted)',
+      );
+      if (gate) {
+        expect(gate['continue-on-error'], `${id}:disk-floor`).toBeUndefined();
+        expect(gate.shell ?? 'bash', `${id}:disk-floor`).toBe('bash');
+        for (const key of protectedEnvKeys) {
+          expect(
+            gate.env?.[key],
+            `${id}:disk-floor.env.${key}`,
+          ).toBeUndefined();
+        }
+      }
+    }
+    expect(swept).toBe(10);
+
+    const dockerCheck = releaseYaml.jobs.integration_docker.steps.find(
+      (step) => step.name === 'Check docker daemon',
+    );
+    expect(dockerCheck?.['continue-on-error']).toBeUndefined();
+    expect(dockerCheck?.shell ?? 'bash').toBe('bash');
+  });
+
   it('gates every pool-routed job on a disk floor before its heavy steps', () => {
     // The release lane's slice of #10035. ci.yml has gated its heavy jobs on
     // check-disk-floor.sh since that incident; release validation went
@@ -2918,6 +2979,89 @@ describe('release workflow', () => {
       }
     }
   });
+
+  it.skipIf(
+    !hasGnuRealpath || process.getuid?.() === 0 || process.platform === 'win32',
+  )(
+    'refuses degenerate root runner workspaces and outside-parent symlink heals (#10176)',
+    () => {
+      const wipeScript = releaseRunnerScript;
+
+      // Degenerate root runner workspace ('/.'): passes initial trailing-slash
+      // strip and realpath canonicalization to '/', then strips to '' and is
+      // refused before containment can degenerate "$RWS"/* into /*.
+      {
+        const base = mkdtempSync(join(tmpdir(), 'release-wipe-root-rws-'));
+        try {
+          const env = {
+            ...process.env,
+            GITHUB_WORKSPACE: join(base, 'workspace'),
+            RUNNER_WORKSPACE: '/.',
+            RUNNER_TEMP: join(base, 'temp'),
+            RUNNER_TOOL_CACHE: join(base, 'tool-cache'),
+            GITHUB_ENV: join(base, 'github-env'),
+            GITHUB_PATH: join(base, 'github-path'),
+            HOME: join(base, 'home'),
+            XDG_CONFIG_HOME: join(base, 'home', '.config'),
+          };
+          mkdirSync(env.GITHUB_WORKSPACE);
+          mkdirSync(env.HOME);
+          mkdirSync(env.RUNNER_TEMP);
+          const result = spawnSync(
+            'bash',
+            ['-e', '-o', 'pipefail', '-c', wipeScript],
+            { encoding: 'utf8', env },
+          );
+          expect(result.status).not.toBe(0);
+          expect(`${result.stdout}${result.stderr}`).toContain(
+            'refusing to wipe: runner workspace resolved to /',
+          );
+        } finally {
+          rmSync(base, { recursive: true, force: true });
+        }
+      }
+
+      // Corrupt workspace leaf (symlink) whose parent sits outside the runner
+      // workspace: refused at heal-parent containment without removing the link.
+      {
+        const outside = mkdtempSync(join(tmpdir(), 'release-heal-outside-'));
+        const base = mkdtempSync(join(tmpdir(), 'release-heal-runner-'));
+        const decoy = join(outside, 'decoy.txt');
+        const outsideLink = join(outside, 'corrupt-leaf');
+        writeFileSync(decoy, 'must-survive');
+        symlinkSync(decoy, outsideLink);
+        try {
+          const env = {
+            ...process.env,
+            GITHUB_WORKSPACE: outsideLink,
+            RUNNER_WORKSPACE: base,
+            RUNNER_TEMP: join(base, 'temp'),
+            RUNNER_TOOL_CACHE: join(base, 'tool-cache'),
+            GITHUB_ENV: join(base, 'github-env'),
+            GITHUB_PATH: join(base, 'github-path'),
+            HOME: join(base, 'home'),
+            XDG_CONFIG_HOME: join(base, 'home', '.config'),
+          };
+          mkdirSync(env.HOME);
+          mkdirSync(env.RUNNER_TEMP);
+          const result = spawnSync(
+            'bash',
+            ['-e', '-o', 'pipefail', '-c', wipeScript],
+            { encoding: 'utf8', env },
+          );
+          expect(result.status).not.toBe(0);
+          expect(`${result.stdout}${result.stderr}`).toContain(
+            'refusing to heal workspace outside the runner workspace',
+          );
+          expect(lstatSync(outsideLink).isSymbolicLink()).toBe(true);
+          expect(readFileSync(decoy, 'utf8')).toBe('must-survive');
+        } finally {
+          rmSync(outside, { recursive: true, force: true });
+          rmSync(base, { recursive: true, force: true });
+        }
+      }
+    },
+  );
 
   it('checks docker availability before the docker checkout', () => {
     const steps = releaseYaml.jobs.integration_docker.steps;
