@@ -38,6 +38,16 @@ vi.mock('./lib/gh.js', async (importOriginal) => {
 });
 
 const setGhHostMock = vi.hoisted(() => vi.fn((_h: string) => {}));
+const gitOptMock = vi.hoisted(() =>
+  vi.fn((..._args: string[]): string | null => null),
+);
+vi.mock('./lib/git.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./lib/git.js')>();
+  return {
+    ...actual,
+    gitOpt: gitOptMock,
+  };
+});
 
 const stderrSpy = vi.hoisted(() => vi.fn((_line: string) => {}));
 const stdoutSpy = vi.hoisted(() => vi.fn((_line: string) => {}));
@@ -117,6 +127,8 @@ describe('publish-assets', () => {
     reviewSettingsMock.mockReturnValue({});
     ghMock.mockReset();
     ghWithInputMock.mockReset();
+    gitOptMock.mockReset();
+    gitOptMock.mockReturnValue(null);
     // mockReset, not mockClear: a sibling block's persistent
     // mockImplementation (the malformed-GH_HOST test) survives mockClear.
     setGhHostMock.mockReset();
@@ -582,6 +594,8 @@ describe('publish-assets — round-2 review pins', () => {
     reviewSettingsMock.mockReturnValue({});
     ghMock.mockReset();
     ghWithInputMock.mockReset();
+    gitOptMock.mockReset();
+    gitOptMock.mockReturnValue(null);
     setGhHostMock.mockClear();
     stdoutSpy.mockClear();
     stderrSpy.mockClear();
@@ -716,6 +730,8 @@ describe('publish-assets — round-3 self-review pins', () => {
     reviewSettingsMock.mockReturnValue({});
     ghMock.mockReset();
     ghWithInputMock.mockReset();
+    gitOptMock.mockReset();
+    gitOptMock.mockReturnValue(null);
     setGhHostMock.mockClear();
     stdoutSpy.mockClear();
     stderrSpy.mockClear();
@@ -835,6 +851,8 @@ describe('publish-assets — round-4 pins', () => {
     reviewSettingsMock.mockReturnValue({});
     ghMock.mockReset();
     ghWithInputMock.mockReset();
+    gitOptMock.mockReset();
+    gitOptMock.mockReturnValue(null);
     setGhHostMock.mockReset();
     stdoutSpy.mockClear();
     stderrSpy.mockClear();
@@ -984,6 +1002,8 @@ describe('publish-assets — empty is two different things', () => {
     reviewSettingsMock.mockReturnValue({});
     ghMock.mockReset();
     ghWithInputMock.mockReset();
+    gitOptMock.mockReset();
+    gitOptMock.mockReturnValue(null);
     setGhHostMock.mockReset();
     stdoutSpy.mockClear();
     stderrSpy.mockClear();
@@ -1051,6 +1071,8 @@ describe('publish-assets — host binds even without --reviewed-repo', () => {
     reviewSettingsMock.mockReturnValue({});
     ghMock.mockReset();
     ghWithInputMock.mockReset();
+    gitOptMock.mockReset();
+    gitOptMock.mockReturnValue(null);
     setGhHostMock.mockReset();
     stderrSpy.mockClear();
     process.exitCode = undefined;
@@ -1113,6 +1135,8 @@ describe('publish-assets — minimal topology at the second caller shape', () =>
     reviewSettingsMock.mockReturnValue({});
     ghMock.mockReset();
     ghWithInputMock.mockReset();
+    gitOptMock.mockReset();
+    gitOptMock.mockReturnValue(null);
     setGhHostMock.mockReset();
     stderrSpy.mockClear();
     process.exitCode = undefined;
@@ -1173,5 +1197,145 @@ describe('publish-assets — minimal topology at the second caller shape', () =>
     expect(why).toContain('targets github.com');
     expect(why).not.toContain('`--topology minimal`');
     expect(ghWithInputMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('self-targeting warning (#10239)', () => {
+  let dir: string;
+  let argsFile: string;
+  let savedSessionId: string | undefined;
+  let savedGhHost: string | undefined;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'publish-assets-self-target-'));
+    argsFile = join(dir, 'args.txt');
+    writeFileSync(argsFile, '8346 --comment\n');
+    savedSessionId = process.env['QWEN_CODE_SESSION_ID'];
+    delete process.env['QWEN_CODE_SESSION_ID'];
+    savedGhHost = process.env['GH_HOST'];
+    delete process.env['GH_HOST'];
+    reviewSettingsMock.mockReturnValue({});
+    ghMock.mockReset();
+    ghWithInputMock.mockReset();
+    ghWithInputPlainMock.mockReset();
+    setGhHostMock.mockReset();
+    gitOptMock.mockReset();
+    gitOptMock.mockReturnValue(null);
+    stderrSpy.mockClear();
+    stdoutSpy.mockClear();
+    process.exitCode = undefined;
+  });
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+    delete process.env['QWEN_REVIEW_ASSETS_REPO'];
+    if (savedSessionId !== undefined) {
+      process.env['QWEN_CODE_SESSION_ID'] = savedSessionId;
+    }
+    if (savedGhHost !== undefined) process.env['GH_HOST'] = savedGhHost;
+    else delete process.env['GH_HOST'];
+    process.exitCode = undefined;
+  });
+
+  const makePng = (name: string): string => {
+    const p = join(dir, name);
+    writeFileSync(p, PNG);
+    return p;
+  };
+
+  const setupHappyGh = () => {
+    ghMock.mockImplementation((...callArgs: string[]) => {
+      if (callArgs[1]?.endsWith('/git/ref/heads/pr-assets/8346-review')) {
+        return 'headsha1234567890';
+      }
+      return '';
+    });
+    ghWithInputMock.mockImplementation(() => '{}');
+  };
+
+  it('warns and proceeds when QWEN_REVIEW_ASSETS_REPO matches --reviewed-repo case-insensitively', () => {
+    process.env['QWEN_REVIEW_ASSETS_REPO'] = 'qwenlm/qwen-code';
+    writeFileSync(
+      argsFile,
+      'https://github.com/QwenLM/qwen-code/pull/8346 --comment\n',
+    );
+    setupHappyGh();
+
+    runPublishAssets({
+      pr: 8346,
+      reviewedRepo: 'QwenLM/qwen-code',
+      files: [makePng('a.png')],
+      findings: undefined,
+      findingsOut: undefined,
+      out: join(dir, 'manifest.json'),
+      host: undefined,
+      userAuthorized: false,
+      skillArgs: argsFile,
+    });
+
+    expect(process.exitCode).toBeUndefined();
+    const stderr = (stderrSpy.mock.calls.map((c) => c[0]) as string[]).join(
+      '\n',
+    );
+    expect(stderr).toContain(
+      'publish-assets: warning — QWEN_REVIEW_ASSETS_REPO (qwenlm/qwen-code) targets the repository under review (QwenLM/qwen-code)',
+    );
+    expect(stdoutSpy).toHaveBeenCalledWith(
+      JSON.stringify({ published: true, count: 1 }),
+    );
+  });
+
+  it('resolves the reviewed repo from git origin when --reviewed-repo is omitted', () => {
+    process.env['QWEN_REVIEW_ASSETS_REPO'] = 'QwenLM/Qwen-Code';
+    gitOptMock.mockReturnValue('git@github.com:QwenLM/qwen-code.git\n');
+    setupHappyGh();
+
+    runPublishAssets({
+      pr: 8346,
+      reviewedRepo: undefined,
+      files: [makePng('a.png')],
+      findings: undefined,
+      findingsOut: undefined,
+      out: join(dir, 'manifest.json'),
+      host: undefined,
+      userAuthorized: false,
+      skillArgs: argsFile,
+    });
+
+    expect(process.exitCode).toBeUndefined();
+    expect(gitOptMock).toHaveBeenCalledWith('remote', 'get-url', 'origin');
+    const stderr = (stderrSpy.mock.calls.map((c) => c[0]) as string[]).join(
+      '\n',
+    );
+    expect(stderr).toContain(
+      'publish-assets: warning — QWEN_REVIEW_ASSETS_REPO (QwenLM/Qwen-Code) targets the repository under review (qwenlm/qwen-code)',
+    );
+    expect(stdoutSpy).toHaveBeenCalledWith(
+      JSON.stringify({ published: true, count: 1 }),
+    );
+  });
+
+  it('does not warn when QWEN_REVIEW_ASSETS_REPO points at a separate repo or host', () => {
+    process.env['QWEN_REVIEW_ASSETS_REPO'] = 'owner/assets';
+    gitOptMock.mockReturnValue('https://github.com/QwenLM/qwen-code.git\n');
+    setupHappyGh();
+
+    runPublishAssets({
+      pr: 8346,
+      reviewedRepo: undefined,
+      files: [makePng('a.png')],
+      findings: undefined,
+      findingsOut: undefined,
+      out: join(dir, 'manifest.json'),
+      host: undefined,
+      userAuthorized: false,
+      skillArgs: argsFile,
+    });
+
+    expect(process.exitCode).toBeUndefined();
+    const stderr = (stderrSpy.mock.calls.map((c) => c[0]) as string[]).join(
+      '\n',
+    );
+    expect(stderr).not.toContain('publish-assets: warning');
   });
 });

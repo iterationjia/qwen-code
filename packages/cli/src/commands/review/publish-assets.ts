@@ -38,6 +38,8 @@ import { readFileSync, statSync, writeFileSync, mkdirSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 import { writeStdoutLine, writeStderrLine } from '../../utils/stdioHelpers.js';
 import { gh, ghWithInputRetried, resolveGhHost, setGhHost } from './lib/gh.js';
+import { gitOpt } from './lib/git.js';
+import { hostsEquivalent, parseRemoteUrl } from './lib/remote-match.js';
 import { reviewWriteAuthorization } from './lib/authorization.js';
 import { operatorReviewSettings } from './lib/review-settings.js';
 import {
@@ -205,6 +207,20 @@ function ensureBranch(repo: string, branch: string): void {
     const msg = err instanceof Error ? err.message : String(err);
     if (!/already exists/i.test(msg)) throw err;
   }
+}
+
+function resolveTargetReviewedRepo(
+  explicit: string | undefined,
+  effectiveHost: string | undefined,
+): string | undefined {
+  const trimmed = explicit?.trim();
+  if (trimmed) return trimmed;
+  const originUrl = gitOpt('remote', 'get-url', 'origin');
+  const parsed = originUrl ? parseRemoteUrl(originUrl) : null;
+  if (!parsed) return undefined;
+  const targetHost = effectiveHost || 'github.com';
+  if (!hostsEquivalent(parsed.host, targetHost)) return undefined;
+  return `${parsed.owner}/${parsed.repo}`;
 }
 
 export function runPublishAssets(args: PublishAssetsArgs): void {
@@ -429,6 +445,21 @@ export function runPublishAssets(args: PublishAssetsArgs): void {
   }
 
   // ── Publish ───────────────────────────────────────────────────────────────
+  const targetReviewedRepo = resolveTargetReviewedRepo(
+    args.reviewedRepo,
+    effectiveHost,
+  );
+  if (
+    targetReviewedRepo &&
+    repo.toLowerCase() === targetReviewedRepo.toLowerCase()
+  ) {
+    writeStderrLine(
+      `publish-assets: warning — QWEN_REVIEW_ASSETS_REPO (${repo}) targets the ` +
+        `repository under review (${targetReviewedRepo}); this creates branch ` +
+        `pr-assets/${args.pr}-review on the reviewed repository. Point ` +
+        `QWEN_REVIEW_ASSETS_REPO at a dedicated scratch or fork repository instead.`,
+    );
+  }
   const branch = assetsBranch(args.pr);
   ensureBranch(repo, branch);
   for (const p of prepared) {
