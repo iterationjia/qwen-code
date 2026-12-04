@@ -68,16 +68,16 @@ class MessageProjectionGapHealTest {
         materialize(store, sessionId);
         assertThat(covered(sessionId)).isEqualTo(1);
 
-        // Events land at sequences 3 and 4 while sequence 2 never does (a
+        // Events land at sequences 5 and 6 while sequences 2..4 never do (a
         // rolled back transaction, pruned retention, or a failed writer).
-        // Two contiguous post-gap events with distinct items pin the heal to
-        // report the gap exactly once, naming only the truly missing
-        // sequence — a readvance that keeps `expected++` would log a second,
-        // bogus gap between them.
-        insertGapEvent(sessionId, 3, "turn-gap", "item.output_text.delta",
-                "{\"text\":\"survives the gap\",\"itemId\":\"item-gap-3\"}");
-        insertGapEvent(sessionId, 4, "turn-gap", "item.output_text.delta",
-                "{\"text\":\"also survives\",\"itemId\":\"item-gap-4\"}");
+        // A multi-sequence gap plus two contiguous post-gap events with
+        // distinct items pin both the start-end range formatting (2-4) and
+        // single-shot gap reporting — a readvance that keeps `expected++`
+        // would log a second, bogus gap between them.
+        insertGapEvent(sessionId, 5, "turn-gap", "item.output_text.delta",
+                "{\"text\":\"survives the gap\",\"itemId\":\"item-gap-5\"}");
+        insertGapEvent(sessionId, 6, "turn-gap", "item.output_text.delta",
+                "{\"text\":\"also survives\",\"itemId\":\"item-gap-6\"}");
         MessageMaterializer materializer = new MessageMaterializer(store);
 
         Logger storeLog = (Logger) LoggerFactory.getLogger(
@@ -93,7 +93,7 @@ class MessageProjectionGapHealTest {
         } finally {
             storeLog.detachAppender(logged);
         }
-        assertThat(covered(sessionId)).isEqualTo(4);
+        assertThat(covered(sessionId)).isEqualTo(6);
 
         assertThat(logged.list)
                 .filteredOn(event -> event.getFormattedMessage()
@@ -102,8 +102,8 @@ class MessageProjectionGapHealTest {
                 .satisfies(event -> {
                     assertThat(event.getLevel()).isEqualTo(Level.ERROR);
                     assertThat(event.getFormattedMessage())
-                            .contains("missingSequences=2-2")
-                            .contains("nextEvent=3");
+                            .contains("missingSequences=2-4")
+                            .contains("nextEvent=5");
                 });
 
         // Both events after the gap were projected, not merely skipped:
@@ -119,7 +119,7 @@ class MessageProjectionGapHealTest {
             assertThat(store.findMaterializationTargets(32)).isEmpty();
             materializer.materialize();
         }
-        assertThat(covered(sessionId)).isEqualTo(4);
+        assertThat(covered(sessionId)).isEqualTo(6);
 
         // Re-scans must not have re-materialized the healed events:
         // appendPart would have grown their text with CONCAT.
@@ -378,7 +378,7 @@ class MessageProjectionGapHealTest {
     private ManagedAgentStore store() {
         dataSource = new JdbcDataSource();
         dataSource.setURL("jdbc:h2:mem:gap-heal-" + UUID.randomUUID()
-                + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE");
+                + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE;LOCK_TIMEOUT=10000");
         ManagedSchema.initialize(dataSource);
         jdbc = new ManagedSchemaJdbcTemplate(dataSource);
         transactions = new TransactionTemplate(

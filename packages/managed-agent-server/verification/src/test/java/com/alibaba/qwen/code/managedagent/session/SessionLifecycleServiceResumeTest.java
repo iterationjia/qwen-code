@@ -9,6 +9,7 @@ import com.alibaba.qwen.code.managedagent.exception.ManagedAgentException;
 import com.alibaba.qwen.code.managedagent.model.RequestDigests;
 import com.alibaba.qwen.code.managedagent.model.StoreModels.OperationKind;
 import com.alibaba.qwen.code.managedagent.model.StoreModels.OperationRecord;
+import com.alibaba.qwen.code.managedagent.model.StoreModels.SessionRecord;
 import com.alibaba.qwen.code.managedagent.persistence.JdbcManagedWorkspaceRegistry;
 import com.alibaba.qwen.code.managedagent.persistence.JdbcWorkspaceLifecycleStore;
 import com.alibaba.qwen.code.managedagent.persistence.ManagedAgentStore;
@@ -38,8 +39,12 @@ import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -95,7 +100,6 @@ class SessionLifecycleServiceResumeTest {
                 .thenReturn("digest");
         SessionLifecycleCoordinator coordinator =
                 mock(SessionLifecycleCoordinator.class);
-        when(coordinator.supportsWorkspaceLifecycle()).thenReturn(true);
         RuntimeWarmer runtimeWarmer = mock(RuntimeWarmer.class);
         when(runtimeWarmer.supportsWorkspaceClose()).thenReturn(true);
         SessionLifecycleService service = new SessionLifecycleService(store,
@@ -104,6 +108,10 @@ class SessionLifecycleServiceResumeTest {
 
         var readmitted = service.admitPublic(TENANT, "owner", "close-2",
                 sessionId, OperationKind.CLOSE);
+
+        verify(coordinator, never()).supportsWorkspaceLifecycle();
+        verify(coordinator, never()).supportsWorkspaceLifecycle(
+                any(SessionRecord.class));
 
         // The service's ACTIVE gate computed protocol 0 for the parked
         // Session; the store re-pins the failed close's protocol 1, and the
@@ -163,7 +171,6 @@ class SessionLifecycleServiceResumeTest {
                 .thenReturn("digest");
         SessionLifecycleCoordinator coordinator =
                 mock(SessionLifecycleCoordinator.class);
-        when(coordinator.supportsWorkspaceLifecycle()).thenReturn(true);
         RuntimeWarmer runtimeWarmer = mock(RuntimeWarmer.class);
         when(runtimeWarmer.supportsWorkspaceClose()).thenReturn(true);
         SessionLifecycleService service = new SessionLifecycleService(store,
@@ -172,6 +179,10 @@ class SessionLifecycleServiceResumeTest {
 
         var readmitted = service.admitPublic(TENANT, "owner", "delete-2",
                 sessionId, OperationKind.DELETE);
+
+        verify(coordinator, never()).supportsWorkspaceLifecycle();
+        verify(coordinator, never()).supportsWorkspaceLifecycle(
+                any(SessionRecord.class));
 
         // The service computed protocol 0 for the parked Session; the store
         // re-pins the failed delete's protocol 1, carries the failed one's
@@ -243,7 +254,6 @@ class SessionLifecycleServiceResumeTest {
                 .thenReturn("digest");
         SessionLifecycleCoordinator coordinator =
                 mock(SessionLifecycleCoordinator.class);
-        when(coordinator.supportsWorkspaceLifecycle()).thenReturn(true);
         RuntimeWarmer runtimeWarmer = mock(RuntimeWarmer.class);
         when(runtimeWarmer.supportsWorkspaceClose()).thenReturn(true);
         SessionLifecycleService service = new SessionLifecycleService(store,
@@ -252,6 +262,10 @@ class SessionLifecycleServiceResumeTest {
 
         var readmitted = service.admitPublic(TENANT, "owner", "close-2",
                 sessionId, OperationKind.CLOSE);
+
+        verify(coordinator, never()).supportsWorkspaceLifecycle();
+        verify(coordinator, never()).supportsWorkspaceLifecycle(
+                any(SessionRecord.class));
 
         // The parked DRAINING fence rebinds to the resumed close, and the
         // validated effects receipt moves with it.
@@ -285,6 +299,46 @@ class SessionLifecycleServiceResumeTest {
                 .isEqualTo("CLOSED");
         assertThat(store.findOperation(TENANT, sessionId, readmitted.id())
                 .orElseThrow().state()).isEqualTo("COMPLETED");
+    }
+
+    @Test
+    void anActiveCloseConsultsTheSessionScopedWorkspaceLifecycleGate() {
+        ManagedAgentStore store = workspaceStore();
+        var transactions = new TransactionTemplate(
+                new DataSourceTransactionManager(dataSource));
+        String sessionId = transactions.execute(ignored ->
+                store.insertWorkspaceSessionCommand(SessionCreationCommand.builder()
+                        .tenantId(TENANT)
+                        .actorId("owner")
+                        .idempotencyKey("create")
+                        .requestDigest("digest")
+                        .agentId("qwen-code")
+                        .selection(new WorkspaceSelection("workspace", "."))
+                        .build()).sessionId());
+        externalFiles(sessionId);
+
+        ManagedAgentService sessions = mock(ManagedAgentService.class);
+        when(sessions.lifecycleDigest(anyString(), anyString()))
+                .thenReturn("digest");
+        SessionLifecycleCoordinator coordinator =
+                mock(SessionLifecycleCoordinator.class);
+        when(coordinator.supportsWorkspaceLifecycle(
+                argThat((SessionRecord session) -> session != null
+                        && sessionId.equals(session.sessionId()))))
+                .thenReturn(true);
+        SessionLifecycleService service = new SessionLifecycleService(store,
+                sessions, new RequestDigests(), coordinator);
+
+        var admitted = service.admitPublic(TENANT, "owner", "close-active",
+                sessionId, OperationKind.CLOSE);
+
+        verify(coordinator, never()).supportsWorkspaceLifecycle();
+        verify(coordinator, never()).supportsWorkspaceLifecycle(anyString());
+        verify(coordinator).supportsWorkspaceLifecycle(
+                argThat((SessionRecord session) -> session != null
+                        && sessionId.equals(session.sessionId())));
+        assertThat(store.findOperation(TENANT, sessionId, admitted.id())
+                .orElseThrow().lifecycleProtocolVersion()).isEqualTo(1);
     }
 
     // D3: ordinary files moved to lifecycle v2; external-files keeps v1, so

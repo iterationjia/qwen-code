@@ -306,8 +306,59 @@ class ManagedSessionOperationStoreTest {
                         + " ma_session_head", Long.class))
                 .isNotNull();
 
+        // Rescheduling via retryOperation clears the mirror lease while
+        // keeping the fence bound to the live lifecycle operation.
+        store.retryOperation(TENANT, sessionId, operationId, "worker",
+                claimed.claimGeneration(), 0);
+        assertThat(jdbc.queryForObject("SELECT phase FROM"
+                        + " ma_session_head", String.class))
+                .isEqualTo("LIFECYCLE_ONLY");
+        assertThat(jdbc.queryForObject("SELECT operation_id FROM"
+                        + " ma_session_head", String.class))
+                .isEqualTo(operationId);
+        assertThat(jdbc.queryForObject("SELECT claim_generation FROM"
+                        + " ma_session_head", Long.class))
+                .isEqualTo(claimed.claimGeneration());
+        assertThat(jdbc.queryForObject("SELECT claim_lease_until FROM"
+                        + " ma_session_head", Long.class))
+                .isNull();
+
+        OperationRecord reclaimedAfterRetry = store.claimOperation(TENANT,
+                sessionId, operationId, "worker", Duration.ofSeconds(30))
+                .orElseThrow();
+        assertThat(jdbc.queryForObject("SELECT claim_generation FROM"
+                        + " ma_session_head", Long.class))
+                .isEqualTo(reclaimedAfterRetry.claimGeneration());
+        assertThat(jdbc.queryForObject("SELECT claim_lease_until FROM"
+                        + " ma_session_head", Long.class))
+                .isNotNull();
+
+        // Parking via blockLifecycleOperation likewise clears the mirror
+        // lease while retaining the operation binding and LIFECYCLE_ONLY phase.
+        store.blockLifecycleOperation(TENANT, sessionId, operationId,
+                "worker", reclaimedAfterRetry.claimGeneration(),
+                "session_close_writer_live", 0, true);
+        assertThat(jdbc.queryForObject("SELECT phase FROM"
+                        + " ma_session_head", String.class))
+                .isEqualTo("LIFECYCLE_ONLY");
+        assertThat(jdbc.queryForObject("SELECT operation_id FROM"
+                        + " ma_session_head", String.class))
+                .isEqualTo(operationId);
+        assertThat(jdbc.queryForObject("SELECT claim_generation FROM"
+                        + " ma_session_head", Long.class))
+                .isEqualTo(reclaimedAfterRetry.claimGeneration());
+        assertThat(jdbc.queryForObject("SELECT claim_lease_until FROM"
+                        + " ma_session_head", Long.class))
+                .isNull();
+
+        OperationRecord terminalClaim = store.claimOperation(TENANT, sessionId,
+                operationId, "worker", Duration.ofSeconds(30)).orElseThrow();
+        assertThat(jdbc.queryForObject("SELECT claim_lease_until FROM"
+                        + " ma_session_head", Long.class))
+                .isNotNull();
+
         assertThat(store.failOperation(TENANT, sessionId, operationId,
-                "worker", claimed.claimGeneration(),
+                "worker", terminalClaim.claimGeneration(),
                 "workspace_lifecycle_protocol_unavailable")).isTrue();
         OperationRecord failed = operation(store, sessionId, operationId);
         assertThat(failed.state()).isEqualTo("FAILED");

@@ -1439,19 +1439,15 @@ public class HarnessCoordinator {
     // Reconcile possible execution before retiring the Java driver. Legacy
     // cancellation remains Session-scoped; Workspace cancellation carries
     // this Turn's prompt through delivery so a delayed request cannot stop a
-    // later Turn. Re-read the row because admission may have landed after
-    // the original claim. A missing epoch still cannot authorize a cancel:
-    // the submission mark may describe a refused, unadmitted input.
-    private boolean cancelAdmittedTurnBeforeTerminalFail(TurnRecord turn,
+    // later Turn. Uses the refreshed Turn snapshot read once by fail()
+    // because admission may have landed after the original claim. A missing
+    // epoch still cannot authorize a cancel: the submission mark may describe
+    // a refused, unadmitted input.
+    private boolean cancelAdmittedTurnBeforeTerminalFail(TurnRecord current,
             boolean recoveryBlocked) {
         try {
-            TurnRecord current = store.findTurn(turn.tenantId(),
-                    turn.sessionId(), turn.turnId()).orElse(null);
-            if (current == null) {
-                return true;
-            }
-            SessionRecord session = store.requireSession(turn.tenantId(),
-                    turn.sessionId());
+            SessionRecord session = store.requireSession(current.tenantId(),
+                    current.sessionId());
             if (session.workspace() != null && inputSettlementConfirmed(session, current)) {
                 return true;
             }
@@ -1481,8 +1477,8 @@ public class HarnessCoordinator {
                 return session.workspace() == null || inputSettlementConfirmed(session, current);
             }
             if (session.harnessBootId() != null
-                    && store.bindHarness(turn.tenantId(), turn.sessionId(),
-                            turn.turnId(), owner, session.harnessBootId())) {
+                    && store.bindHarness(current.tenantId(), current.sessionId(),
+                            current.turnId(), owner, session.harnessBootId())) {
                 try {
                     cancelOriginalTurn(session, current);
                 } catch (HarnessHttpFailure parked) {
@@ -1506,7 +1502,7 @@ public class HarnessCoordinator {
         } catch (RuntimeException error) {
             LOG.warn("Managed Turn post-admission cancel failed tenant={}"
                             + " session={} turn={} failure={}",
-                    turn.tenantId(), turn.sessionId(), turn.turnId(),
+                    current.tenantId(), current.sessionId(), current.turnId(),
                     error.getClass().getSimpleName());
             return false;
         }
@@ -1583,8 +1579,22 @@ public class HarnessCoordinator {
         // execution the terminal record would strand (R4-1), and the
         // claim-time flag otherwise differs per route (review round 12,
         // R12-3).
-        TurnRecord current = store.findTurn(turn.tenantId(),
-                turn.sessionId(), turn.turnId()).orElse(turn);
+        TurnRecord current = turn;
+        boolean turnMissing = false;
+        try {
+            var reread = store.findTurn(turn.tenantId(),
+                    turn.sessionId(), turn.turnId());
+            if (reread.isPresent()) {
+                current = reread.get();
+            } else {
+                turnMissing = true;
+            }
+        } catch (RuntimeException readError) {
+            LOG.warn("Managed Turn terminal re-read failed tenant={}"
+                            + " session={} turn={} failure={}",
+                    turn.tenantId(), turn.sessionId(), turn.turnId(),
+                    readError.getClass().getSimpleName());
+        }
         boolean recoveryBlocked = "managed_runtime_recovery_blocked".equals(code);
         boolean workspaceFailure = current.submissionAttempted()
                 && store.requireSession(turn.tenantId(), turn.sessionId()).workspace() != null;
@@ -1596,8 +1606,8 @@ public class HarnessCoordinator {
             return false;
         }
         if (current.submissionAttempted()) {
-            boolean reconciled = cancelAdmittedTurnBeforeTerminalFail(current,
-                    recoveryBlocked || workspaceFailure);
+            boolean reconciled = turnMissing || cancelAdmittedTurnBeforeTerminalFail(
+                    current, recoveryBlocked || workspaceFailure);
             if (!reconciled && workspaceFailure) {
                 if (!"CANCELLING".equals(current.status())) {
                     return parkRuntimeRecovery(current, diagnostic);

@@ -5406,6 +5406,75 @@ class HarnessCoordinatorTest {
                 Clock.systemUTC(), new ManagedAgentProperties()).close();
     }
 
+    @Test
+    void terminalFailReadsTheTurnSnapshotOnceAcrossPostAdmissionCancel() {
+        AgentStateStore store = mock(AgentStateStore.class);
+        HarnessConnector harness = mock(HarnessConnector.class);
+        RuntimeWarmer runtimeWarmer = mock(RuntimeWarmer.class);
+        when(runtimeWarmer.isEnabled()).thenReturn(false);
+        TurnRecord claimed = new TurnRecord("tenant", "session", "turn",
+                "prompt", List.of(Map.of("type", "text", "text", "hi")),
+                "sha256:" + "a".repeat(64), "RUNNING", true, "epoch-1", 0L,
+                "previous-owner", Long.MAX_VALUE, 0, 1, 0, null, null, null,
+                1, 1, null, 1);
+        HarnessHttpFailure rejected = mock(HarnessHttpFailure.class);
+        when(rejected.getStatusCode()).thenReturn(400);
+        when(store.claimTurn(eq("tenant"), eq("session"), eq("turn"),
+                anyString(), any(Duration.class)))
+                .thenReturn(Optional.of(claimed));
+        when(store.findTurn("tenant", "session", "turn"))
+                .thenReturn(Optional.of(claimed));
+        when(store.requireSession("tenant", "session")).thenReturn(
+                new SessionRecord("tenant", "session", "qwen-code", null,
+                        "ACTIVE", "boot-1", "epoch-1", 0, 0, 1, 1, null, 1));
+        when(store.bindHarness(eq("tenant"), eq("session"), eq("turn"),
+                anyString(), eq("boot-1"))).thenReturn(true);
+        when(harness.recoverManagedRuntime("tenant", "session", false))
+                .thenThrow(rejected);
+        HarnessCoordinator coordinator = new HarnessCoordinator(store, harness,
+                new HarnessEventProjector(), runtimeWarmer, directExecutor(),
+                Clock.systemUTC(), new ManagedAgentProperties());
+        try {
+            coordinator.dispatch("tenant", "session", "turn");
+        } finally {
+            coordinator.close();
+        }
+        verify(store, times(1)).findTurn("tenant", "session", "turn");
+        verify(harness).cancel("tenant", "session");
+        verify(store).failTurn(eq("tenant"), eq("session"), eq("turn"),
+                anyString(), eq("hosted_harness_rejected"), anyString());
+    }
+
+    @Test
+    void terminalFailStillRecordsFailureWhenTurnRereadThrows() {
+        AgentStateStore store = mock(AgentStateStore.class);
+        HarnessConnector harness = mock(HarnessConnector.class);
+        RuntimeWarmer runtimeWarmer = mock(RuntimeWarmer.class);
+        when(runtimeWarmer.isEnabled()).thenReturn(false);
+        TurnRecord claimed = acceptedTurn(1, false, 0, "RUNNING");
+        HarnessHttpFailure rejected = mock(HarnessHttpFailure.class);
+        when(rejected.getStatusCode()).thenReturn(400);
+        when(store.claimTurn(eq("tenant"), eq("session"), eq("turn"),
+                anyString(), any(Duration.class)))
+                .thenReturn(Optional.of(claimed));
+        when(store.findTurn("tenant", "session", "turn"))
+                .thenThrow(new IllegalStateException("transient store read failure"));
+        when(store.requireSession("tenant", "session"))
+                .thenReturn(unboundSessionRecord());
+        when(harness.createOrLoad("tenant", "session", false))
+                .thenThrow(rejected);
+        HarnessCoordinator coordinator = new HarnessCoordinator(store, harness,
+                new HarnessEventProjector(), runtimeWarmer, directExecutor(),
+                Clock.systemUTC(), new ManagedAgentProperties());
+        try {
+            coordinator.dispatch("tenant", "session", "turn");
+        } finally {
+            coordinator.close();
+        }
+        verify(store).failTurn(eq("tenant"), eq("session"), eq("turn"),
+                anyString(), eq("hosted_harness_rejected"), anyString());
+    }
+
     private static ExecutorService directExecutor() {
         return CoordinatorTestSupport.directExecutor();
     }
