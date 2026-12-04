@@ -7,6 +7,12 @@
 import { t } from './i18n/index.js';
 import { isWrappedSystemReminderPart } from '@qwen-code/qwen-code-core/core/environmentContext.js';
 import { getLastApiPromptCancellation } from '@qwen-code/qwen-code-core/services/session-api-history.js';
+import {
+  didWriteProjectContextFile,
+  refreshMemoryAfterManagedWrite,
+  refreshMemoryInstruction,
+  type MemoryWriteCandidate,
+} from '@qwen-code/qwen-code-core/memory/refresh.js';
 import type { HumanPromptInput } from '@qwen-code/qwen-code-core/core/workflow-intent.js';
 import {
   runAgentLoop,
@@ -1303,6 +1309,32 @@ export async function runNonInteractive(
       // slash command; seeds the loop-scoped `modelOverride` below so the
       // submitted prompt runs on the chosen model without a session switch.
       let inlineModelOverride: string | undefined;
+      let refreshContextFilesOnWrite = false;
+      const refreshHeadlessMemoryAfterToolBatch = async (
+        candidates: readonly MemoryWriteCandidate[],
+      ): Promise<void> => {
+        if (candidates.length === 0) return;
+        const didRefreshManagedMemory = await refreshMemoryAfterManagedWrite(
+          config,
+          candidates,
+          { logContext: 'headless memory tool batch' },
+        );
+        if (didRefreshManagedMemory) return;
+        const wroteSaveMemory = candidates.some(
+          (candidate) =>
+            candidate.status === 'success' &&
+            candidate.toolName === 'save_memory',
+        );
+        if (
+          wroteSaveMemory ||
+          (refreshContextFilesOnWrite &&
+            didWriteProjectContextFile(candidates, config.getProjectRoot()))
+        ) {
+          await refreshMemoryInstruction(config, {
+            logContext: 'headless context-file memory tool batch',
+          });
+        }
+      };
       let promptAdmission: UserPromptAdmission | undefined;
       // The prompt as the Mods' prompt.submit hooks passed it on, the text
       // they rewrote it to, and the context they attached for the model.
@@ -1412,6 +1444,8 @@ export async function runNonInteractive(
             case 'submit_prompt':
               // A slash command can replace the prompt entirely; fall back to @-command processing otherwise.
               initialPartList = slashCommandResult.content;
+              refreshContextFilesOnWrite =
+                slashCommandResult.refreshContextFilesOnWrite === true;
               // Stacked-skill overflow is a warning: the prompt still runs, so
               // the run keeps its exit code and stderr carries the notice.
               if (slashCommandResult.stackedSkillOverflow) {
@@ -2767,6 +2801,23 @@ export async function runNonInteractive(
           );
         }
 
+        const duplicateSet = new Set(duplicateBatchRequests);
+        await refreshHeadlessMemoryAfterToolBatch(
+          resolvedResponses
+            .filter(
+              ({ request, response }) =>
+                !duplicateSet.has(request) &&
+                response.executionStatus !== 'not_started',
+            )
+            .map(({ response, executionRequest }) => ({
+              toolName: executionRequest.name,
+              args: executionRequest.args as Record<string, unknown>,
+              status:
+                statusByResponse.get(response) ??
+                (response.error ? 'error' : 'success'),
+            })),
+        );
+
         return {
           responseParts: toolResponseParts,
           repeatedDuplicateProviderToolCall: false,
@@ -2872,6 +2923,23 @@ export async function runNonInteractive(
                 response,
               });
             }
+            await refreshHeadlessMemoryAfterToolBatch(
+              settled
+                .filter(
+                  (item) => item.response.executionStatus !== 'not_started',
+                )
+                .map((item) => {
+                  const executionRequest = getHeadlessExecutionRequest(
+                    item.request,
+                    config,
+                  );
+                  return {
+                    toolName: executionRequest.name,
+                    args: executionRequest.args as Record<string, unknown>,
+                    status: item.status,
+                  };
+                }),
+            );
             return settled;
           },
         };
@@ -2906,6 +2974,25 @@ export async function runNonInteractive(
           },
           scheduler: {
             onToolResultFullTurnModel,
+            onAllToolCallsComplete: async (completedCalls) => {
+              await refreshHeadlessMemoryAfterToolBatch(
+                completedCalls
+                  .filter(
+                    (call) => call.response.executionStatus !== 'not_started',
+                  )
+                  .map((call) => {
+                    const executionRequest = getHeadlessExecutionRequest(
+                      call.request,
+                      config,
+                    );
+                    return {
+                      toolName: executionRequest.name,
+                      args: executionRequest.args as Record<string, unknown>,
+                      status: call.status,
+                    };
+                  }),
+              );
+            },
             ...(toolCallUpdateCallback && {
               onToolCallsUpdate: toolCallUpdateCallback,
             }),
