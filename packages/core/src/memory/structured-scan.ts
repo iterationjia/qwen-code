@@ -645,13 +645,6 @@ async function scanAutoMemoryDocumentsFromRoot(
   return result.docs;
 }
 
-export async function scanAllAutoMemoryTopicDocumentsFromRoot(
-  root: string,
-  scope: AutoMemoryScope,
-): Promise<ScannedAutoMemoryDocument[]> {
-  return scanAutoMemoryDocumentsFromRoot(root, { scope, uncapped: true });
-}
-
 export async function scanAutoMemoryIndexDocumentsFromRoot(
   root: string,
   scope: AutoMemoryScope,
@@ -914,21 +907,6 @@ export async function scanAllUserAutoMemoryTopicDocuments(
     scope: 'user',
     uncapped: true,
     documentCache,
-  });
-}
-
-/**
- * Scan the team (in-repo, git-tracked) auto-memory dir. Returns an empty
- * array when the dir does not exist yet.
- */
-export async function scanTeamAutoMemoryTopicDocuments(
-  projectRoot: string,
-): Promise<ScannedAutoMemoryDocument[]> {
-  // Deterministic cap: the team index is committed and shared, so the subset
-  // that survives MAX_SCANNED_MEMORY_FILES must be machine-independent.
-  return scanAutoMemoryDocumentsFromRoot(getTeamAutoMemoryRoot(projectRoot), {
-    scope: 'team',
-    deterministic: true,
   });
 }
 

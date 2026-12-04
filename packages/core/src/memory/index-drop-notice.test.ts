@@ -17,6 +17,7 @@ import {
   rebuildUserAutoMemoryIndex,
 } from './indexer.js';
 import { buildManagedAutoMemoryPrompt } from './prompt.js';
+import { MAX_WRITER_INDEX_NOTICE_CHARS } from './index-budget.js';
 import {
   clearAutoMemoryRootCache,
   getAutoMemoryRoot,
@@ -221,19 +222,33 @@ describe('memory index omission diagnostics', () => {
   });
 
   it('keeps the largest two-set name sample inside the reader notice bound', () => {
-    const docs = Array.from({ length: 205 }, (_, i) => ({
-      ...doc(i),
-      title: `${i} ${'名'.repeat(120)}`,
-    }));
+    const docs = Array.from({ length: 206 }, (_, i) =>
+      i < 4
+        ? {
+            ...doc(i),
+            title: `${i} ${'名'.repeat(120)}`,
+            relativePath: `reference/${i}-${'x'.repeat(7_000)}.md`,
+          }
+        : i >= 201
+          ? {
+              ...doc(i),
+              title: `${i} ${'名'.repeat(120)}`,
+            }
+          : {
+              ...doc(i),
+              description: 'x',
+            },
+    );
     const index = buildManagedAutoMemoryIndex(
-      docs.slice(0, 200),
+      docs.slice(0, 201),
       undefined,
-      docs.slice(200),
+      docs.slice(201),
     );
     const notice = index.slice(index.indexOf(NOTICE_START));
+    expect(notice).toContain('index entries are too long');
     expect(notice).toContain('entries:');
     expect(notice).toContain('topic files:');
-    expect(notice.length).toBeLessThanOrEqual(1024);
+    expect(notice.length).toBeLessThanOrEqual(MAX_WRITER_INDEX_NOTICE_CHARS);
     expect(buildManagedAutoMemoryPrompt('/tmp/memory', index)).toContain(
       notice,
     );

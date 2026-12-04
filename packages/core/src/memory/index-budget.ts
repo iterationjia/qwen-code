@@ -33,6 +33,7 @@ export const MAX_NAMED_DROPPED_ENTRIES = 3;
 const MAX_DROPPED_ENTRY_NAME_CHARS = 60;
 export const MAX_DROPPED_INDEX_DESCRIPTION_CHARS =
   MAX_NAMED_DROPPED_ENTRIES * (MAX_DROPPED_ENTRY_NAME_CHARS + 4) + 80;
+export const MAX_WRITER_INDEX_NOTICE_CHARS = 1024;
 const INDEX_ENTRY_TITLE = /^\s*-\s*\[([^\]]+)\]/;
 
 function droppedEntryName(line: string): string {
