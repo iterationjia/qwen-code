@@ -47,8 +47,8 @@ override does not exercise the public download/checksum path.
 ## Validation and acceptance
 
 Workflow tests check dry-run routing, the test-signing step, permissions, and
-ordering from build through packaging and installation. PowerShell parsing and
-actionlint check syntax.
+ordering from build through packaging and installation, and actionlint checks
+workflow syntax.
 
 Before merging, run the exact candidate through the branch dry run for both
 build targets. Both Windows jobs and SDK installation must pass; publication
@@ -68,6 +68,6 @@ As of 2026-10-22, `SIGNPATH_API_TOKEN` is configured. The raw-PE configuration
 and test-signing policy are valid.
 [Run 39793940639](https://github.com/QwenLM/qwen-code/actions/runs/39793940639)
 built both Windows targets but the GitHub connector failed with
-`Failed to retrieve GitHub App token`, which led to the direct API design.
-The PR remains a draft pending the direct-API dry run and Windows acceptance.
+`Failed to retrieve GitHub App token`, which led to the direct API design
+landed in PR #12442.
 No release or npm publication is authorized by this work.

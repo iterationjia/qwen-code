@@ -1,12 +1,6 @@
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
-import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -265,6 +259,31 @@ test("installUiAccessWorker explains mkdir and copy permission failures", async 
       )
       assert.deepEqual(calls, ["source.exe"])
     }
+    const stagedPartialCalls = []
+    const copyDenial = Object.assign(new Error("copy EPERM after partial write"), {
+      code: "EPERM",
+    })
+    const expectedTemp = `${destination}.${process.pid}.tmp`
+    await assert.rejects(
+      installUiAccessWorker(
+        "source.exe",
+        "0.0.0-test",
+        env,
+        async (path) => {
+          stagedPartialCalls.push(path)
+        },
+        undefined,
+        async (_src, tempPath) => {
+          writeFileSync(tempPath, "partial worker bytes")
+          assert.equal(existsSync(tempPath), true)
+          throw copyDenial
+        },
+      ),
+      (error) => error.cause === copyDenial,
+    )
+    assert.equal(existsSync(expectedTemp), false)
+    assert.equal(existsSync(destination), false)
+    assert.deepEqual(stagedPartialCalls, ["source.exe"])
     const enospc = Object.assign(new Error("mkdir ENOSPC"), { code: "ENOSPC" })
     await assert.rejects(
       installUiAccessWorker(

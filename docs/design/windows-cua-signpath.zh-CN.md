@@ -39,7 +39,7 @@ payload 覆盖不验证公开下载与校验和路径。
 ## 验证与验收
 
 workflow 测试检查 dry run 路由、测试签名步骤、权限，以及从构建到打包、安装的
-步骤顺序。PowerShell 解析和 actionlint 检查语法。
+步骤顺序，actionlint 检查 workflow 语法。
 
 合并前，需要在分支 dry run 中对两个构建目标运行确切候选版本；两个 Windows job
 和 SDK 安装都必须通过，发布 job 必须保持跳过。ARM64 在 x64 runner 上交叉编译，
@@ -55,5 +55,5 @@ CA 签发给经过验证的法律实体的证书，例如公司签名服务、Az
 截至 2026-10-22，`SIGNPATH_API_TOKEN` 已配置，原始 PE 配置和测试签名策略有效。
 [运行 39793940639](https://github.com/QwenLM/qwen-code/actions/runs/39793940639)
 构建了两个 Windows 目标，但 GitHub 连接器报错
-`Failed to retrieve GitHub App token`，因此改为直接调用 API 的设计。PR 保持
-Draft，等待直接 API 的 dry run 与 Windows 验收。本工作不授权任何发布或 npm 发布。
+`Failed to retrieve GitHub App token`，因此改为已在 PR #12442 合入的直接调用
+API 设计。本工作不授权任何发布或 npm 发布。

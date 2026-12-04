@@ -22,12 +22,7 @@ qwen mcp add --scope user node-repl npx -y @qwen-code/node-repl-mcp@0.27.0
 
 The server installs the matching SDK and browser SDK as dependencies. The native SDK payload is downloaded for the current platform and verified against the matching release's SHA-256 checksums. It is cached outside the npm package; no workspace SDK bootstrap command is needed. Version 0.27.0 is a local development target until its release is published.
 
-Windows uses ordinary input delivery by default and does not install a UIAccess
-worker. Opting into UIAccess with `CUA_DRIVER_USE_UIACCESS=1` requires a signed
-worker under `Program Files\Qwen\CuaDriver`; install the SDK from an elevated
-terminal with that variable set. An unsigned worker cannot enable UIAccess;
-do not bypass the signature check. Older unsigned releases need a new signed
-driver release for UIAccess, not a reinstall of the same version.
+Windows uses ordinary input delivery by default and does not install a UIAccess worker. Opting into UIAccess with `CUA_DRIVER_USE_UIACCESS=1` requires a trusted signed worker under `Program Files\Qwen\CuaDriver`; install the SDK from an elevated terminal with that variable set. Release archives carry an unsigned worker so deployments that need UIAccess sign and trust it on the target machine; an unsigned worker cannot enable UIAccess, and the signature check must not be bypassed.
 
 ## Application tasks
 
@@ -67,7 +62,7 @@ await tab.playwright.domSnapshot();
 
 ## Permissions and lifecycle
 
-The server executes JavaScript with ordinary Node.js permissions and follows the client's MCP approval flow. On macOS, Accessibility is required for input/AX observation and Screen Recording for screenshots; Automation may be requested for document save/Finder rename. Grants belong to the host process's OS responsibility chain. On Windows, the normal installed daemon uses the existing UAC/logon-task path; applications it launches use a token derived from its own token at normal-user integrity. UIAccess is optional: explicitly setting `CUA_DRIVER_USE_UIACCESS=1` requires a trusted signed worker under Program Files and fails if unavailable. Default npm installation does not stage that worker or require its signature.
+The server executes JavaScript with ordinary Node.js permissions and follows the client's MCP approval flow. On macOS, Accessibility is required for input/AX observation and Screen Recording for screenshots; Automation may be requested for document save/Finder rename. Grants belong to the host process's OS responsibility chain. On Windows, the normal installed daemon uses the existing UAC/logon-task path; applications it launches use a token derived from its own token at normal-user integrity, while optional UIAccess (`CUA_DRIVER_USE_UIACCESS=1`) fails if the signed Program Files worker described above is unavailable.
 
 `js` completes in one call and defaults to a 30-second timeout. A timeout can leave external effects; observe before retrying. `js_reset` discards bindings and gracefully closes the owning native/browser session. After context compaction call `cua.rewriteDocumentation()` before continuing.
 
