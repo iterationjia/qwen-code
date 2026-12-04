@@ -59,6 +59,15 @@ describe('extractCodeReviewSection', () => {
     expect(section).not.toBeNull();
     expect(section!.length).toBeGreaterThan(200);
     expect(section).toContain('## Code Review');
+    const normalized = section!.replace(/\s+/g, ' ');
+    expect(normalized).toContain('ink ↔ OpenTUI');
+    expect(normalized).toContain('REST ↔ ACP HTTP ↔ ACP WebSocket ↔ SDK');
+    expect(normalized).toContain(
+      'TypeScript ↔ Java record readers and writers',
+    );
+    expect(normalized).toContain('local ↔ hosted session store');
+    expect(normalized).toContain('launch ↔ resume ↔ takeover');
+    expect(normalized).toContain('each Hook event and Hook type');
     // must stop at the next section, not bleed into it
     expect(section).not.toContain('## GitHub Operations');
   });

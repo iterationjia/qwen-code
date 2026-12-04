@@ -282,6 +282,13 @@ things a reviewer of _this_ codebase must check — not general advice.
   set by any caller is a dead switch (`options.foo ?? true` always takes the
   default). Decide severity at the read site; never explain an unpopulated field
   with author intent you cannot observe.
+- **Check sibling implementations across this repository's parallel families**,
+  most of which live outside the diff: ink ↔ OpenTUI; REST ↔ ACP HTTP ↔ ACP
+  WebSocket ↔ SDK; TypeScript ↔ Java record readers and writers; local ↔ hosted
+  session store; launch ↔ resume ↔ takeover; and each Hook event and Hook type.
+  When a change adds a guard, error mapping, identity check, or contract rule to
+  one member, verify whether its siblings need the same update (#12693, #12746,
+  #13505).
 - **Classify every added or changed daemon route by ownership.** Name whether it
   is process-global, legacy-primary, selected-runtime, live-session-owner, or
   persisted-workspace scoped, and verify every downstream consumer matches that
