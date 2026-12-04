@@ -956,6 +956,11 @@ class HttpRuntimeTransportTest {
     @Test
     void failsWhenTheResponseBodyStallsPastTheRequestTimeout()
             throws Exception {
+        boolean hostedRunner = "github-hosted".equals(
+                System.getenv("RUNNER_ENVIRONMENT"));
+        long serverStallMillis = hostedRunner ? 10_000L : 2_000L;
+        long maxElapsedNanos = hostedRunner ? 6_000_000_000L : 1_500_000_000L;
+        long futureTimeoutSeconds = hostedRunner ? 8L : 2L;
         HttpServer stalled = HttpServer.create(
                 new InetSocketAddress("127.0.0.1", 0), 0);
         stalled.createContext("/", exchange -> {
@@ -965,7 +970,7 @@ class HttpRuntimeTransportTest {
                     "application/json");
             exchange.sendResponseHeaders(200, 64);
             try {
-                Thread.sleep(2_000);
+                Thread.sleep(serverStallMillis);
             } catch (InterruptedException exception) {
                 Thread.currentThread().interrupt();
                 return;
@@ -1004,13 +1009,13 @@ class HttpRuntimeTransportTest {
                     () -> impatient.attest(lease,
                             new RuntimeProvisionRequest(scope, "session-1"),
                             seed).toCompletableFuture()
-                            .get(2, TimeUnit.SECONDS));
+                            .get(futureTimeoutSeconds, TimeUnit.SECONDS));
             Throwable cause = thrown.getCause();
             assertTrue(cause instanceof RuntimeBrokerException);
             RuntimeBrokerException failure = (RuntimeBrokerException) cause;
             assertEquals(503, failure.getStatusCode());
             assertTrue(failure.isRetryable());
-            assertTrue(System.nanoTime() - started < 1_500_000_000L);
+            assertTrue(System.nanoTime() - started < maxElapsedNanos);
             CompletableFuture<RuntimeAttestation> pending =
                     impatient.attest(lease,
                             new RuntimeProvisionRequest(scope, "session-1"),

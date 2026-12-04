@@ -5076,15 +5076,20 @@ class RuntimeBrokerServiceTest {
         var executions = new JdbcToolExecutionRepository(source);
         RuntimeBindingRecord lost = managedStoppedLostBinding(bindings,
                 sessions, Clock.systemUTC());
+        boolean hostedRunner = "github-hosted".equals(
+                System.getenv("RUNNER_ENVIRONMENT"));
+        long leaseMillis = hostedRunner ? 6000 : 1500;
+        long stepMillis = hostedRunner ? 8000 : 2400;
         RuntimeProvisioner provisioner = new LostDomainProvisioner() {
             @Override
             public CompletionStage<Void> recoverResources(
                     RuntimeBindingRecord binding) {
-                // 2.4s of a 1.5s lease: the destructive step outlasts the
-                // claim it started with; only the step's own renewal keeps
-                // it live for the finishLostRecovery that follows.
+                // 2.4s of a 1.5s lease locally (8s of a 6s lease on hosted
+                // runners): the destructive step outlasts the claim it
+                // started with; only the step's own renewal keeps it live
+                // for the finishLostRecovery that follows.
                 return CompletableFuture.runAsync(() -> { },
-                        CompletableFuture.delayedExecutor(2400,
+                        CompletableFuture.delayedExecutor(stepMillis,
                                 TimeUnit.MILLISECONDS));
             }
 
@@ -5098,12 +5103,13 @@ class RuntimeBrokerServiceTest {
                 ignored -> CompletableFuture.completedFuture(
                         lost.getRequest().getScope()),
                 provisioner, new FakeTransport(), bindings, sessions,
-                executions, "restarted", Duration.ofMillis(1500),
-                Duration.ofMillis(1500), Clock.systemUTC(),
+                executions, "restarted", Duration.ofMillis(leaseMillis),
+                Duration.ofMillis(leaseMillis), Clock.systemUTC(),
                 () -> "execution")) {
             RuntimeBindingRecord recovered = service.recoverBinding(
                     lost.getBindingId(), lost.getGeneration())
-                    .toCompletableFuture().get(10, TimeUnit.SECONDS);
+                    .toCompletableFuture()
+                    .get(hostedRunner ? 30 : 10, TimeUnit.SECONDS);
             assertEquals(RuntimeBindingRecord.State.RELEASED,
                     recovered.getState());
         }

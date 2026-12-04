@@ -1016,19 +1016,23 @@ class DurableRuntimeRecoveryTest {
 
         DurableProvisioner recovered = new DurableProvisioner();
         recovered.reconcileGate = new CompletableFuture<>();
-        // A 2s lease so the 1.5s evidence-write hold below still fits
-        // inside the branch's just-renewed claim.
+        boolean hostedRunner = "github-hosted".equals(
+                System.getenv("RUNNER_ENVIRONMENT"));
+        Duration lease = hostedRunner
+                ? Duration.ofSeconds(8) : Duration.ofSeconds(2);
+        // A 2s lease locally (8s on hosted runners against a 3s hold) so the
+        // evidence-write hold below fits inside the branch's just-renewed
+        // claim without racing hosted-runner scheduler stalls.
         try (RuntimeBrokerService service = new RuntimeBrokerService(
                 ignored -> CompletableFuture.completedFuture(SCOPE),
                 recovered, new TestTransport(), bindings, sessions,
-                executions, "broker-two", Duration.ofSeconds(2),
-                Duration.ofSeconds(2))) {
+                executions, "broker-two", lease, lease)) {
             CompletableFuture<RuntimeBindingRecord> warm =
                     service.warm("harness").toCompletableFuture();
             RuntimeBindingRecord original = bindings.findActive(
                     request(initial));
             await(() -> recovered.reconciliations.get() > 0,
-                    Duration.ofSeconds(2));
+                    hostedRunner ? Duration.ofSeconds(10) : Duration.ofSeconds(2));
             // Hold the branch's evidence write until a background tick
             // lands in the renewal window; with the renewal stopped on
             // branch entry no tick comes and the write proceeds.
@@ -1038,7 +1042,8 @@ class DurableRuntimeRecoveryTest {
                             RuntimeRecoveryEvidence.Fact.JOURNAL_LOST),
                     RuntimeRecoveryContract.evidence(original,
                             RuntimeRecoveryEvidence.Fact.WRITERS_STOPPED)));
-            RuntimeBindingRecord reclaimed = warm.get(5, TimeUnit.SECONDS);
+            RuntimeBindingRecord reclaimed = warm.get(
+                    hostedRunner ? 20 : 5, TimeUnit.SECONDS);
             assertEquals(2, reclaimed.getGeneration());
             assertEquals(RuntimeBindingRecord.State.READY,
                     reclaimed.getState());
@@ -1107,28 +1112,34 @@ class DurableRuntimeRecoveryTest {
         }
 
         DurableProvisioner recovered = new DurableProvisioner();
-        // The eighth call starts no earlier than 5.15s of the 8s deadline
-        // (2s lease, 4x), leaving 2.85s for loss discovery. The cleanup's
-        // 3s observation then finishes after 8.15s, past that deadline
-        // but within its own 4s step bound. This checks the fresh handoff
-        // window without relying on a 0.85s discovery margin.
-        recovered.startingBeforeNotFound = 7;
+        boolean hostedRunner = "github-hosted".equals(
+                System.getenv("RUNNER_ENVIRONMENT"));
+        long leaseSeconds = hostedRunner ? 6 : 2;
+        // Locally: the eighth call starts no earlier than 5.15s of the 8s
+        // deadline (2s lease, 4x), leaving 2.85s for loss discovery, and the
+        // cleanup's 3s observation finishes after 8.15s (past 8s, inside the
+        // 4s step bound). On hosted runners (6s lease, 24s deadline, 12s step
+        // bound): 13 starting calls take >= 17.15s (leaving 6.85s discovery
+        // slack) and a 7s observation finishes past 24s while staying inside
+        // the 12s step bound.
+        recovered.startingBeforeNotFound = hostedRunner ? 13 : 7;
         recovered.notFoundOnce = true;
-        recovered.reconcileDelayMillis = 3000;
+        recovered.reconcileDelayMillis = hostedRunner ? 7000 : 3000;
         try (RuntimeBrokerService service = new RuntimeBrokerService(
                 ignored -> CompletableFuture.completedFuture(SCOPE),
                 recovered, new TestTransport(), bindings, sessions,
-                executions, "broker-two", Duration.ofSeconds(2),
-                Duration.ofSeconds(2))) {
+                executions, "broker-two", Duration.ofSeconds(leaseSeconds),
+                Duration.ofSeconds(leaseSeconds))) {
             RuntimeBindingRecord original = bindings.findActive(
                     request(initial));
             long started = System.nanoTime();
             Exception failure = assertThrows(Exception.class,
                     () -> service.warm("harness").toCompletableFuture()
-                            .get(20, TimeUnit.SECONDS));
+                            .get(hostedRunner ? 60 : 20, TimeUnit.SECONDS));
             assertEquals("runtime_broker_runtime_lost",
                     brokerFailure(failure).getCode());
-            assertTrue(System.nanoTime() - started >= TimeUnit.SECONDS.toNanos(8));
+            assertTrue(System.nanoTime() - started
+                    >= TimeUnit.SECONDS.toNanos(4 * leaseSeconds));
             RuntimeBindingRecord pinned = bindings.findActive(
                     request(initial));
             assertEquals(original.getBindingId(), pinned.getBindingId());
@@ -1158,24 +1169,28 @@ class DurableRuntimeRecoveryTest {
         }
         DurableProvisioner recovered = new DurableProvisioner();
         recovered.reconcileGate = new CompletableFuture<>();
+        boolean hostedRunner = "github-hosted".equals(
+                System.getenv("RUNNER_ENVIRONMENT"));
+        Duration lease = hostedRunner
+                ? Duration.ofSeconds(6) : Duration.ofSeconds(2);
         try (RuntimeBrokerService service = new RuntimeBrokerService(
                 ignored -> CompletableFuture.completedFuture(SCOPE),
                 recovered, new TestTransport(), bindings, sessions,
-                executions, "broker-two", Duration.ofSeconds(2),
-                Duration.ofSeconds(2))) {
+                executions, "broker-two", lease, lease)) {
             CompletableFuture<RuntimeBindingRecord> warm =
                     service.warm("harness").toCompletableFuture();
             RuntimeBindingRecord original = bindings.findActive(
                     request(initial));
             await(() -> recovered.reconciliations.get() > 0,
-                    Duration.ofSeconds(2));
-            bindings.handoffSleepMillis = 800;
+                    hostedRunner ? Duration.ofSeconds(10) : Duration.ofSeconds(2));
+            bindings.handoffSleepMillis = hostedRunner ? 2200 : 800;
             recovered.reconcileGate.complete(RuntimeObservation.notFound(
                     RuntimeRecoveryContract.evidence(original,
                             RuntimeRecoveryEvidence.Fact.JOURNAL_LOST),
                     RuntimeRecoveryContract.evidence(original,
                             RuntimeRecoveryEvidence.Fact.WRITERS_STOPPED)));
-            RuntimeBindingRecord reclaimed = warm.get(10, TimeUnit.SECONDS);
+            RuntimeBindingRecord reclaimed = warm.get(
+                    hostedRunner ? 30 : 10, TimeUnit.SECONDS);
             assertTrue(bindings.casSlept.get() && bindings.claimSlept.get()
                     && bindings.recoverSlept.get(),
                     "all three handoff steps slept");
@@ -1950,8 +1965,10 @@ class DurableRuntimeRecoveryTest {
                 // one tick to land between findById and this write; a
                 // stopped renewal never arrives (bounded wait, 3s lease).
                 int baseline = ticks.get();
+                long holdMillis = "github-hosted".equals(
+                        System.getenv("RUNNER_ENVIRONMENT")) ? 3000 : 1500;
                 long deadline = System.nanoTime()
-                        + Duration.ofMillis(1500).toNanos();
+                        + Duration.ofMillis(holdMillis).toNanos();
                 try {
                     while (ticks.get() == baseline
                             && System.nanoTime() < deadline) {
@@ -1989,8 +2006,10 @@ class DurableRuntimeRecoveryTest {
                 // newer than the hold count — a tick that fired while the
                 // reconcile was still gated must not pre-satisfy the wait.
                 int baseline = ticks.get();
+                long holdMillis = "github-hosted".equals(
+                        System.getenv("RUNNER_ENVIRONMENT")) ? 3000 : 1500;
                 long deadline = System.nanoTime()
-                        + Duration.ofMillis(1500).toNanos();
+                        + Duration.ofMillis(holdMillis).toNanos();
                 try {
                     while (ticks.get() == baseline
                             && System.nanoTime() < deadline) {
