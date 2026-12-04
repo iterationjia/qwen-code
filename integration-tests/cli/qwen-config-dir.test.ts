@@ -21,9 +21,8 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
-  CONTAINER_SANDBOX_NO_PROXY,
   fakeServerHostOptions,
-  IS_CONTAINER_SANDBOX,
+  fakeServerNoProxy,
   TestRig,
 } from '../test-helper.js';
 import { startFakeOpenAIServer } from '../fake-openai-server.js';
@@ -41,9 +40,7 @@ const CURRENT_SETTINGS_VERSION = 4;
 
 // The fake server is reached over loopback, so a runner-level proxy must not
 // be allowed to intercept it.
-const NO_PROXY = IS_CONTAINER_SANDBOX
-  ? CONTAINER_SANDBOX_NO_PROXY
-  : '127.0.0.1,localhost';
+const NO_PROXY = fakeServerNoProxy();
 
 // Helper: list files under a directory recursively, returning relative paths
 function listFilesRecursive(dir: string, base = dir): string[] {

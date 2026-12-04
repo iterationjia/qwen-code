@@ -16,9 +16,8 @@ import { cpSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  CONTAINER_SANDBOX_NO_PROXY,
   fakeServerHostOptions,
-  IS_CONTAINER_SANDBOX,
+  fakeServerNoProxy,
   readDebugLogs,
   TestRig,
 } from '../test-helper.js';
@@ -250,9 +249,7 @@ describe('agent loop parity (experimental.unifiedAgentLoop)', () => {
   let server: FakeOpenAIServer | undefined;
 
   beforeEach(() => {
-    const noProxy = IS_CONTAINER_SANDBOX
-      ? CONTAINER_SANDBOX_NO_PROXY
-      : '127.0.0.1,localhost';
+    const noProxy = fakeServerNoProxy();
     vi.stubEnv('NO_PROXY', noProxy);
     vi.stubEnv('no_proxy', noProxy);
     vi.stubEnv('QWEN_CODE_ENABLE_UNIFIED_AGENT_LOOP', undefined);

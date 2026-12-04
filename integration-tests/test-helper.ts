@@ -144,8 +144,13 @@ const SANDBOX_MODE = process.env['QWEN_SANDBOX']?.toLowerCase().trim();
 export const IS_CONTAINER_SANDBOX =
   SANDBOX_MODE === 'docker' || SANDBOX_MODE === 'podman';
 
-export const CONTAINER_SANDBOX_NO_PROXY =
-  '127.0.0.1,localhost,host.docker.internal';
+export const LOOPBACK_NO_PROXY = '127.0.0.1,localhost';
+
+export const CONTAINER_SANDBOX_NO_PROXY = `${LOOPBACK_NO_PROXY},host.docker.internal`;
+
+export function fakeServerNoProxy(): string {
+  return IS_CONTAINER_SANDBOX ? CONTAINER_SANDBOX_NO_PROXY : LOOPBACK_NO_PROXY;
+}
 
 export function fakeServerHostOptions(): FakeOpenAIServerOptions | undefined {
   return IS_CONTAINER_SANDBOX
@@ -154,9 +159,7 @@ export function fakeServerHostOptions(): FakeOpenAIServerOptions | undefined {
 }
 
 export function fakeModelOptions(baseUrl: string) {
-  const noProxy = IS_CONTAINER_SANDBOX
-    ? CONTAINER_SANDBOX_NO_PROXY
-    : '127.0.0.1,localhost';
+  const noProxy = fakeServerNoProxy();
   return {
     model: 'fake-model',
     authType: 'openai' as const,
@@ -1093,9 +1096,7 @@ export async function runForcedToolCallScenario(options: {
     return { content: finalResponse };
   }, fakeServerHostOptions());
 
-  const noProxy = IS_CONTAINER_SANDBOX
-    ? CONTAINER_SANDBOX_NO_PROXY
-    : '127.0.0.1,localhost';
+  const noProxy = fakeServerNoProxy();
   vi.stubEnv('OPENAI_API_KEY', 'fake-key');
   vi.stubEnv('OPENAI_BASE_URL', fakeServer.baseUrl);
   vi.stubEnv('OPENAI_MODEL', 'fake-model');

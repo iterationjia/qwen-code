@@ -7,9 +7,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { join } from 'node:path';
 import {
-  CONTAINER_SANDBOX_NO_PROXY,
   fakeServerHostOptions,
-  IS_CONTAINER_SANDBOX,
+  fakeServerNoProxy,
   TestRig,
 } from '../test-helper.js';
 import {
@@ -73,9 +72,7 @@ function toolNames(body: JsonObject): string[] {
 }
 
 function configureEnv(testDir: string, baseUrl: string): void {
-  const noProxy = IS_CONTAINER_SANDBOX
-    ? CONTAINER_SANDBOX_NO_PROXY
-    : '127.0.0.1,localhost';
+  const noProxy = fakeServerNoProxy();
   vi.stubEnv('HOME', testDir);
   vi.stubEnv('QWEN_HOME', join(testDir, '.qwen'));
   vi.stubEnv('QWEN_RUNTIME_DIR', join(testDir, '.qwen'));

@@ -7,7 +7,13 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { TestRig } from './test-helper.js';
+import {
+  CONTAINER_SANDBOX_NO_PROXY,
+  fakeServerNoProxy,
+  IS_CONTAINER_SANDBOX,
+  LOOPBACK_NO_PROXY,
+  TestRig,
+} from './test-helper.js';
 
 function isProcessAlive(pid: number): boolean {
   try {
@@ -231,5 +237,15 @@ describe('TestRig', () => {
 
       await rig.cleanup();
     });
+  });
+
+  it('shares the loopback NO_PROXY helper across host and container modes', () => {
+    expect(LOOPBACK_NO_PROXY).toBe('127.0.0.1,localhost');
+    expect(CONTAINER_SANDBOX_NO_PROXY).toBe(
+      '127.0.0.1,localhost,host.docker.internal',
+    );
+    expect(fakeServerNoProxy()).toBe(
+      IS_CONTAINER_SANDBOX ? CONTAINER_SANDBOX_NO_PROXY : LOOPBACK_NO_PROXY,
+    );
   });
 });

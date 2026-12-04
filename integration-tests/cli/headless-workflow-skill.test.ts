@@ -8,9 +8,8 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  CONTAINER_SANDBOX_NO_PROXY,
   fakeServerHostOptions,
-  IS_CONTAINER_SANDBOX,
+  fakeServerNoProxy,
   TestRig,
 } from '../test-helper.js';
 import {
@@ -96,9 +95,7 @@ describe('headless extension workflow Skill entry', () => {
         return { content: 'WORKFLOW_SKILL_PROBE_DONE' };
       }, fakeServerHostOptions());
 
-      const noProxy = IS_CONTAINER_SANDBOX
-        ? CONTAINER_SANDBOX_NO_PROXY
-        : '127.0.0.1,localhost';
+      const noProxy = fakeServerNoProxy();
       vi.stubEnv('NO_PROXY', noProxy);
       vi.stubEnv('no_proxy', noProxy);
       vi.stubEnv('QWEN_HOME', qwenHome);

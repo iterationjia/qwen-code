@@ -27,8 +27,8 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  CONTAINER_SANDBOX_NO_PROXY,
   fakeServerHostOptions,
+  fakeServerNoProxy,
   IS_CONTAINER_SANDBOX,
   readDebugLogs,
   TestRig,
@@ -368,9 +368,7 @@ const allowOnce = () => ({
               }),
         fakeServerHostOptions(),
       );
-      const noProxy = IS_CONTAINER_SANDBOX
-        ? CONTAINER_SANDBOX_NO_PROXY
-        : '127.0.0.1,localhost';
+      const noProxy = fakeServerNoProxy();
       const qwenHome = mkdtempSync(join(tmpdir(), ACP_HOME_PREFIX));
       // Project hooks need both authorities available: enable the trust
       // feature (the inherited rig trust store grants the workspace; no
