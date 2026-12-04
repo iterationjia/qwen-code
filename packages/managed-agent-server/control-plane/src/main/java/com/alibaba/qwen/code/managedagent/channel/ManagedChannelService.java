@@ -242,7 +242,7 @@ public class ManagedChannelService {
             result = HarnessClaimWait.awaiting(() -> harness.runChannelOperation(tenantId,
                     binding.sessionId(), submitBody(instance, event, inputId,
                             kind, senderId, chatId, threadId)));
-        } catch (HarnessFailure | HarnessClaimWait error) {
+        } catch (HarnessFailure | ManagedAgentException error) {
             throw translate(error);
         }
         if (routes.admit(tenantId, routeKey, inputId) == null) {
@@ -315,7 +315,7 @@ public class ManagedChannelService {
         try {
             result = HarnessClaimWait.awaiting(() -> harness.runChannelOperation(tenantId, claim.sessionId(),
                     body));
-        } catch (HarnessFailure | HarnessClaimWait error) {
+        } catch (HarnessFailure | ManagedAgentException error) {
             throw translate(error);
         }
         String state = deliveryState(result);
@@ -363,7 +363,7 @@ public class ManagedChannelService {
         try {
             result = HarnessClaimWait.awaiting(() -> harness.runChannelOperation(tenantId, claim.sessionId(),
                     body));
-        } catch (HarnessFailure | HarnessClaimWait error) {
+        } catch (HarnessFailure | ManagedAgentException error) {
             throw translate(error);
         }
         Map<?, ?> delivery = (Map<?, ?>) result.get("delivery");
@@ -880,7 +880,7 @@ public class ManagedChannelService {
         }
         try {
             HarnessClaimWait.awaiting(() -> harness.runChannelOperation(tenantId, pending.sessionId(), body));
-        } catch (HarnessFailure | HarnessClaimWait error) {
+        } catch (HarnessFailure | ManagedAgentException error) {
             throw translate(error);
         }
     }
@@ -1078,6 +1078,16 @@ public class ManagedChannelService {
     }
 
     static ManagedAgentException translate(RuntimeException error) {
+        if (error instanceof ManagedAgentException conflict
+                && !(error instanceof HarnessClaimWait)) {
+            if (conflict.getStatus() == 409
+                    && HarnessConflictCodes.isTransientPoolOwnership(
+                            conflict.getCode())) {
+                return new ManagedAgentException(503, conflict.getCode(),
+                        conflict.getMessage());
+            }
+            return conflict;
+        }
         if (!(error instanceof HarnessHttpFailure http)) {
             // A generation clash or dropped connection is transient for the
             // adapter: the same retryable envelope an HTTP refusal takes.

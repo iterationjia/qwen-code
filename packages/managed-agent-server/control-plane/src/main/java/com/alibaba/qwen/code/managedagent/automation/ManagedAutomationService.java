@@ -617,7 +617,7 @@ public class ManagedAutomationService {
     }
 
     /** The answer to an operation whose outcome the Harness did not settle. */
-    private static RuntimeException unobtained(RuntimeException error) {
+    static RuntimeException unobtained(RuntimeException error) {
         if (error instanceof HarnessHttpFailure refusal) {
             return translate(refusal);
         }
@@ -630,6 +630,13 @@ public class ManagedAutomationService {
             return new ManagedAgentException(503,
                     "automation_operation_unknown",
                     "The Hosted Harness answer was lost; retry the same key.");
+        }
+        if (error instanceof ManagedAgentException conflict
+                && conflict.getStatus() == 409
+                && HarnessConflictCodes.isTransientPoolOwnership(
+                        conflict.getCode())) {
+            return new ManagedAgentException(503, conflict.getCode(),
+                    conflict.getMessage());
         }
         return error;
     }
@@ -969,10 +976,11 @@ public class ManagedAutomationService {
         return code != null ? code : "automation_operation_unknown";
     }
 
-    private static ManagedAgentException deferred(OccurrenceRow occurrence) {
+    static ManagedAgentException deferred(OccurrenceRow occurrence) {
         String code = deferredCode(occurrence);
         boolean retryable = "automation_operation_unknown".equals(code)
-                || HarnessConflictCodes.isTransient(code);
+                || HarnessConflictCodes.isTransient(code)
+                || HarnessConflictCodes.isTransientPoolOwnership(code);
         return new ManagedAgentException(
                 retryable ? 503 : 409,
                 code,

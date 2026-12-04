@@ -1635,6 +1635,15 @@ class ManagedChannelServiceTest {
                 "{\"error\":\"managed_session_writer_conflict\","
                         + "\"code\":\"managed_session_writer_conflict\"}"));
         harness.submitErrors.add(harnessError(409,
+                "{\"error\":\"hosted_harness_quiescing\","
+                        + "\"code\":\"hosted_harness_quiescing\"}"));
+        harness.submitErrors.add(new ManagedAgentException(409,
+                "harness_owner_still_live",
+                "Owner lease is still live."));
+        harness.submitErrors.add(new ManagedAgentException(409,
+                "harness_placement_not_admitted",
+                "Placement is not admitted."));
+        harness.submitErrors.add(harnessError(409,
                 "{\"error\":\"channel_operation_conflict\","
                         + "\"code\":\"channel_operation_conflict\"}"));
         assertThatThrownBy(() -> service.submitInbound(TENANT, channel,
@@ -1644,6 +1653,30 @@ class ManagedChannelServiceTest {
                             .isEqualTo(503);
                     assertThat(error.getCode())
                             .isEqualTo("managed_session_writer_conflict");
+                });
+        assertThatThrownBy(() -> service.submitInbound(TENANT, channel,
+                event(1, "1700:97", "hello")))
+                .isInstanceOfSatisfying(ManagedAgentException.class, error -> {
+                    assertThat(error.getStatus())
+                            .isEqualTo(503);
+                    assertThat(error.getCode())
+                            .isEqualTo("hosted_harness_quiescing");
+                });
+        assertThatThrownBy(() -> service.submitInbound(TENANT, channel,
+                event(1, "1700:97", "hello")))
+                .isInstanceOfSatisfying(ManagedAgentException.class, error -> {
+                    assertThat(error.getStatus())
+                            .isEqualTo(503);
+                    assertThat(error.getCode())
+                            .isEqualTo("harness_owner_still_live");
+                });
+        assertThatThrownBy(() -> service.submitInbound(TENANT, channel,
+                event(1, "1700:97", "hello")))
+                .isInstanceOfSatisfying(ManagedAgentException.class, error -> {
+                    assertThat(error.getStatus())
+                            .isEqualTo(409);
+                    assertThat(error.getCode())
+                            .isEqualTo("harness_placement_not_admitted");
                 });
         assertThatThrownBy(() -> service.submitInbound(TENANT, channel,
                 event(1, "1700:97", "hello")))
@@ -2294,8 +2327,8 @@ class ManagedChannelServiceTest {
         boolean loseClaimAnswerOnce;
         boolean loseReceiptAnswerOnce;
         boolean throwDaemonOnceOnSubmit;
-        java.util.Queue<com.alibaba.qwen.code.managedagent.harness.contracts.HarnessFailure>
-                submitErrors = new java.util.ArrayDeque<>();
+        java.util.Queue<RuntimeException> submitErrors =
+                new java.util.ArrayDeque<>();
 
         RecordingHarness(Projection projection) {
             this.projection = projection;

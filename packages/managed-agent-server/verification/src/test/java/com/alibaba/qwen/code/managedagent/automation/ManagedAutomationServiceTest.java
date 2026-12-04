@@ -1,6 +1,8 @@
 package com.alibaba.qwen.code.managedagent.automation;
 
+import com.alibaba.qwen.code.managedagent.contracts.harness.HarnessClaimWait;
 import com.alibaba.qwen.code.managedagent.exception.ManagedAgentException;
+import com.alibaba.qwen.code.managedagent.repository.AutomationLedgerStore.OccurrenceRow;
 import com.alibaba.qwen.code.managedagent.harness.contracts.HarnessHttpFailure;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -20,13 +22,71 @@ class ManagedAutomationServiceTest {
     @ParameterizedTest
     @ValueSource(strings = {"managed_session_writer_conflict",
             "workspace_busy", "workspace_unavailable",
-            "hosted_session_closing", "hosted_session_open_busy"})
+            "hosted_session_closing", "hosted_session_open_busy",
+            "hosted_harness_quiescing"})
     void crossesASelfHealingHarnessConflictAsRetryable(String code) {
         ManagedAgentException conflict = ManagedAutomationService
                 .translate(refusal(409, code));
         assertThat(conflict.getStatus())
                 .isEqualTo(HttpStatus.SERVICE_UNAVAILABLE.value());
         assertThat(conflict.getCode()).isEqualTo(code);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"harness_owner_still_live",
+            "harness_placement_changed", "harness_placement_quiescing",
+            "harness_placement_released"})
+    void crossesASelfHealingPoolOwnershipConflictAsRetryable(String code) {
+        RuntimeException translated = ManagedAutomationService.unobtained(
+                new ManagedAgentException(409, code,
+                        "Session placement is transitioning."));
+        assertThat(translated)
+                .isInstanceOfSatisfying(ManagedAgentException.class, error -> {
+                    assertThat(error.getStatus())
+                            .isEqualTo(HttpStatus.SERVICE_UNAVAILABLE.value());
+                    assertThat(error.getCode()).isEqualTo(code);
+                    assertThat(error.getMessage())
+                            .isEqualTo("Session placement is transitioning.");
+                });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"harness_placement_not_admitted",
+            "harness_placement_epoch_exhausted",
+            "harness_session_scope_ambiguous"})
+    void keepsDeterministicPoolPlacementConflictAsConflict(String code) {
+        RuntimeException translated = ManagedAutomationService.unobtained(
+                new ManagedAgentException(409, code,
+                        "Cannot admit this Harness owner."));
+        assertThat(translated)
+                .isInstanceOfSatisfying(ManagedAgentException.class, error -> {
+                    assertThat(error.getStatus()).isEqualTo(409);
+                    assertThat(error.getCode()).isEqualTo(code);
+                });
+    }
+
+    @Test
+    void keepsHarnessClaimWaitMappedToOperationUnknown() {
+        RuntimeException translated = ManagedAutomationService.unobtained(
+                new HarnessClaimWait(0));
+        assertThat(translated)
+                .isInstanceOfSatisfying(ManagedAgentException.class, error -> {
+                    assertThat(error.getStatus()).isEqualTo(503);
+                    assertThat(error.getCode())
+                            .isEqualTo("automation_operation_unknown");
+                });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"hosted_harness_quiescing",
+            "harness_owner_still_live"})
+    void deferredRetryAnswersRetryableForQuiescingAndPoolOwnershipWaits(
+            String code) {
+        OccurrenceRow row = mock(OccurrenceRow.class);
+        when(row.lastError()).thenReturn("{\"code\":\"" + code + "\"}");
+        ManagedAgentException deferred = ManagedAutomationService.deferred(row);
+        assertThat(deferred.getStatus()).isEqualTo(503);
+        assertThat(deferred.getCode()).isEqualTo(code);
     }
 
     // A refusal a retry cannot change keeps its class.
